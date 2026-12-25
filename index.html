@@ -1443,10 +1443,13 @@ void main() {
   const ON = 'xmas-danmaku';
 
   const DEFAULTS = [
+    '雨珍，今年的雪都是给你下的',
     '愿这棵树替你挡住所有寒风',
+    '你笑起来比树上的灯还亮',
     '每一颗星都许了同一个愿',
     '谢谢你把这个冬天过成了节日',
     '圣诞快乐，我的小朋友',
+    '愿你和肚子里的小家伙都平安',
     '以后的每个圣诞都一起过',
   ];
 
@@ -1611,4 +1614,229 @@ void main() {
   globalThis.__xmasDanmaku = { reload: load, pool: () => pool };
 })();
 </script>
-<script>setTimeout(function(){var t=document.querySelector("xmas-tree");if(t&&!(window.customElements&&customElements.get("xmas-tree")))t.setAttribute("data-fallback","")},8000)</script></body></html>
+<script>setTimeout(function(){var t=document.querySelector("xmas-tree");if(t&&!(window.customElements&&customElements.get("xmas-tree")))t.setAttribute("data-fallback","")},8000)</script><script id="xmas-patch">
+/* =========================================================
+ * 极光琉璃圣诞树 · 三项改造补丁
+ *  1) 图片/视频上传同步到自己的服务器（同一链接所有人看到同一份图）
+ *  2) 送出祝福后，弹幕立即刷新出这句话（不用等主人审核）
+ *  3) 导出的礼物 HTML：隐藏「导出礼物」和「上传」按钮（原版页面不受影响）
+ * 用法：在本文件顶部 CONFIG 里填自己服务器地址；把本文件的内容贴进
+ *       html 末尾 </body> 前，或用已打好的“已改造.html”。
+ * ========================================================= */
+(() => {
+  // ============ 配置区（改成你自己的） ============
+  const CONFIG = {
+    UPLOAD_API: '/api/upload',     // 图片/视频上传接口
+    SHARE_API: '/api/share',       // 礼物存取接口（GET/POST）
+    SERVER_ORIGIN: ''             // 留空=同域；跨域填 'https://your.com'
+  };
+  const API = 'https://hznbcllkcvpxdplhhrjj.supabase.co';
+  const KEY = 'sb_publishable_8NF8w-y8_vqpxh-p538R4g_hVg7F-gI';
+  const H = { apikey: KEY, Authorization: 'Bearer ' + KEY };
+  const origin = CONFIG.SERVER_ORIGIN || location.origin;
+  const abs = (p) => (/^https?:/.test(p) ? p : origin + p);
+  // ======================================================
+
+  const DB = 'xmas-tree', PHOTOS = 'photos';
+  const tree = () => document.querySelector('xmas-tree');
+  const dbp = () => new Promise((ok, no) => {
+    const r = indexedDB.open(DB, 2);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      if (!db.objectStoreNames.contains(PHOTOS)) db.createObjectStore(PHOTOS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('music')) db.createObjectStore('music');
+    };
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+  const txDone = (tx) => new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
+
+  /* =====================================================
+   * 改造③：导出礼物 与 上传 按钮，只在“导出的 HTML”里隐藏
+   * =================================================== */
+  const style = document.createElement('style');
+  style.textContent = `xmas-tree[data-exported] [data-action="share"],
+    xmas-tree[data-exported] [data-action="upload"],
+    xmas-tree[data-exported] [data-upload-input]{display:none!important}`;
+  document.head.appendChild(style);
+
+  const isExported = !!document.getElementById('xmas-gift');
+  if (isExported) {
+    // 这是一份导出的礼物：永久隐藏
+    const apply = () => tree()?.setAttribute('data-exported', '');
+    apply();
+    new MutationObserver(apply).observe(document.documentElement, { childList: true, subtree: true });
+  } else {
+    // 原版页面：点“导出礼物”时，在克隆快照里打标记，导出的文件就带隐藏状态
+    document.addEventListener('click', (e) => {
+      const b = e.target instanceof Element && e.target.closest('[data-action="share"]');
+      if (!b) return;
+      tree()?.setAttribute('data-exported', '');
+      setTimeout(() => tree()?.removeAttribute('data-exported'), 3000);
+    }, true);
+  }
+
+  /* =====================================================
+   * 改造①：图片/视频上传到自己的服务器
+   *  - 本地仍照旧存 IndexedDB（离线可用、导出可内嵌）
+   *  - 额外把文件 POST 到 UPLOAD_API，把返回的 url 记在记录里
+   *  - 打开礼物时，带 url 的条目优先从服务器拉最新图 → 同一链接人人可见
+   * =================================================== */
+  const input = () => document.querySelector('[data-upload-input]');
+  input()?.addEventListener('change', async () => {
+    // 等原版逻辑先把文件压缩存进 IndexedDB
+    await new Promise((r) => setTimeout(r, 1200));
+    try {
+      const db = await dbp();
+      const list = await new Promise((ok) => {
+        const r = db.transaction(PHOTOS, 'readonly').objectStore(PHOTOS).getAll();
+        r.onsuccess = () => ok(r.result || []); r.onerror = () => ok([]);
+      });
+      const todo = list.filter((p) => p && p.blob && !p.url && !p.__up);
+      for (const p of todo) {
+        p.__up = true; // 标记处理中，避免重复
+        try {
+          const fd = new FormData();
+          fd.append('file', p.blob, p.kind === 'video' ? 'video.mp4' : 'photo.jpg');
+          fd.append('caption', p.caption || '');
+          const res = await fetch(abs(CONFIG.UPLOAD_API), { method: 'POST', body: fd });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const url = data.url || data.src || (Array.isArray(data) && data[0]?.url);
+          if (!url) throw new Error('返回没有 url');
+          const w = await dbp();
+          const tx = w.transaction(PHOTOS, 'readwrite');
+          tx.objectStore(PHOTOS).put({ ...p, url, __up: undefined });
+          await txDone(tx); w.close();
+          // 顺带把清单同步给分享接口，便于 ?g= 链接读到带 url 的条目
+          syncManifest().catch(() => {});
+        } catch (err) {
+          console.warn('[xmas-patch] 图片上传失败，已保留本地', err);
+        }
+      }
+      db.close();
+    } catch (e) { console.warn('[xmas-patch] 上传流程异常', e); }
+  });
+
+  // 把当前照片清单（含服务器 url）同步到自己的分享接口（可选，服务端实现了才有效）
+  async function syncManifest() {
+    const db = await dbp();
+    const list = await new Promise((ok) => {
+      const r = db.transaction(PHOTOS, 'readonly').objectStore(PHOTOS).getAll();
+      r.onsuccess = () => ok(r.result || []); r.onerror = () => ok([]);
+    });
+    db.close();
+    const items = list.map(({ id, kind, caption, added, url }) => ({ id, kind, caption, added, url }));
+    await fetch(abs(CONFIG.SHARE_API) + '/items', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items })
+    });
+  }
+
+  // 打开礼物：带 url 的条目，优先用服务器上的图覆盖本地（保证“同一链接看到的是同一张”）
+  (async () => {
+    try {
+      await globalThis.__xmasGiftReady;
+      const g = await getGift();
+      if (!g?.items?.length) return;
+      const db = await dbp();
+      for (const it of g.items) {
+        if (!it.url) continue;
+        try {
+          const blob = await (await fetch(it.url, { cache: 'no-store' })).blob();
+          const tx = db.transaction(PHOTOS, 'readwrite');
+          tx.objectStore(PHOTOS).put({ id: it.id, kind: it.kind || 'photo', caption: it.caption, added: it.added || Date.now(), blob, url: it.url });
+          await txDone(tx);
+        } catch { /* 单张失败不影响其他 */ }
+      }
+      db.close();
+      tree()?.dispatchEvent(new Event('xmas-reload-photos'));
+      location.reload(); // 简单可靠：重新渲染树上的照片
+    } catch (e) { console.warn('[xmas-patch] 服务器图片同步跳过', e); }
+  })();
+
+  async function getGift() {
+    const el = document.getElementById('xmas-gift');
+    if (el) { try { return JSON.parse(el.textContent); } catch { return null; } }
+    const id = new URLSearchParams(location.search).get('g');
+    if (!id) return null;
+    try { const r = await fetch(abs(CONFIG.SHARE_API) + '/' + encodeURIComponent(id)); return r.ok ? r.json() : null; }
+    catch { return null; }
+  }
+
+  /* =====================================================
+   * 改造②：送出祝福后，弹幕立即出现这句话（不等审核）
+   *  - 仍会写入 Supabase 供主人审核/留存；同时本地立刻飞一条
+   * =================================================== */
+  const fireDanmaku = (text) => {
+    let layer = document.querySelector('.dm-layer');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.className = 'dm-layer';
+      document.body.appendChild(layer);
+    }
+    layer.setAttribute('data-on', '');
+    document.querySelectorAll('[data-xmas-danmaku]').forEach((b) => b.setAttribute('aria-pressed', 'true'));
+    const el = document.createElement('div');
+    el.className = 'dm-item';
+    el.textContent = text;
+    el.style.top = (27 + Math.floor(Math.random() * 6) * 9.4).toFixed(1) + '%';
+    el.style.animationDuration = (12 + Math.random() * 7).toFixed(2) + 's';
+    layer.appendChild(el);
+    el.addEventListener('animationend', () => el.remove());
+  };
+
+  // 等弹幕 runtime 建好面板后，替换“送出祝福”按钮逻辑
+  const readyBless = setInterval(() => {
+    const mask = document.querySelector('.bless-mask');
+    const send = mask?.querySelector('.send');
+    if (!send || send.__patched) return;
+    clearInterval(readyBless);
+    send.__patched = true;
+    const nameInput = mask.querySelector('.bless-name');
+    const msgInput = mask.querySelector('.bless-msg');
+    const count = mask.querySelector('.bless-count');
+    const tip = mask.querySelector('.bless-tip');
+    const closeMask = () => mask.removeAttribute('data-open');
+
+    // 换成新节点，清掉原版的点击监听
+    const btn = send.cloneNode(true);
+    send.parentNode.replaceChild(btn, send);
+
+    btn.addEventListener('click', async () => {
+      const msg = msgInput.value.trim();
+      const name = nameInput.value.trim();
+      if (!msg) { tip.textContent = '还差一句祝福呢。'; tip.style.color = '#ffb3c7'; return; }
+      try { localStorage.setItem('xmas-guest-name', name); } catch (_) {}
+      btn.disabled = true; const label = btn.textContent; btn.textContent = '正在送出…';
+      try {
+        const res = await fetch(API + '/rest/v1/blessings', {
+          method: 'POST',
+          headers: { ...H, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ name: name || null, msg })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const show = name ? msg + ' —— ' + name : msg;
+        // 立刻进本地弹幕池 + 马上飞一条，不用等主人审核
+        try { globalThis.__xmasDanmaku?.pool()?.push(show); globalThis.__xmasDanmaku?.reload?.(); } catch (_) {}
+        fireDanmaku(show);
+        setTimeout(() => fireDanmaku(show), 900);
+        tip.style.color = '';
+        tip.textContent = '已经飞上天空啦！';
+        msgInput.value = ''; count.textContent = '0 / 140';
+        setTimeout(closeMask, 1200);
+      } catch (err) {
+        // 就算云端没通，也在本机飞一条，体验不中断
+        const show = name ? msg + ' —— ' + name : msg;
+        fireDanmaku(show);
+        tip.style.color = '#ffb3c7';
+        tip.textContent = '云端没送上，但已在本地这棵树飞起来啦。';
+        setTimeout(closeMask, 1600);
+      } finally {
+        btn.disabled = false; btn.textContent = label;
+      }
+    });
+  }, 200);
+})();
+
+</script>
+</body></html>
