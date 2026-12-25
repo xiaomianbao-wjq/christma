@@ -1620,7 +1620,35 @@ void main() {
  *  2) 送出祝福后，弹幕立即刷新出这句话（不用等主人审核）
  *  3) 导出的礼物 HTML：隐藏「导出礼物」和「上传」按钮（原版页面不受影响）
  * 用法：在本文件顶部 CONFIG 里填自己服务器地址；把本文件的内容贴进
- *       html 末尾 </body> 前，或用已打好的“已改造.html”。
+ *       html 末尾 
+<!-- ===== 微信/无WebGL2 引导层（不影响正常浏览器） ===== -->
+<div id="xmas-wechat-guide" style="display:none;position:fixed;inset:0;z-index:99999;background:linear-gradient(160deg,#030913,#0a1a2f 60%,#020608);color:#e8f0ff;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;text-align:center;padding:0">
+  <div style="position:absolute;left:0;right:0;top:14%;font-size:13px;letter-spacing:3px;opacity:.6">甜橙 · 极光圣诞树</div>
+  <div style="position:absolute;left:0;right:0;top:26%;font-size:34px;font-weight:800;letter-spacing:1px;line-height:1.15">🎄<br>请用浏览器打开</div>
+  <div style="position:absolute;left:0;right:0;top:46%;font-size:15px;line-height:1.9;opacity:.85;padding:0 34px">
+    当前是<b style="color:#7fd7ff">微信内置浏览器</b>，画不出会亮的 3D 圣诞树。<br><br>
+    请点右上角 <b style="font-size:19px">···</b> 或地址栏菜单，<br>选择 <b style="color:#7ff0c0">「在浏览器打开」</b><br>（Chrome / Safari 均可），<br>就能看到完整效果啦 ✨
+  </div>
+  <div style="position:absolute;right:18px;top:70px;font-size:30px;animation:xmasGuideBounce 1.3s ease-in-out infinite">👆</div>
+  <style>
+    @keyframes xmasGuideBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+  </style>
+</div>
+<script>
+(function(){
+  try{
+    var isWechat=/MicroMessenger/i.test(navigator.userAgent);
+    var webgl2=false;try{webgl2=!!document.createElement('canvas').getContext('webgl2');}catch(e){}
+    // 微信内 且 拿不到WebGL2 -> 显示引导；否则不干扰
+    if(isWechat && !webgl2){
+      var g=document.getElementById('xmas-wechat-guide');
+      if(g)g.style.display='block';
+    }
+  }catch(e){}
+})();
+</script>
+
+</body> 前，或用已打好的“已改造.html”。
  * ========================================================= */
 (() => {
   // ============ 配置区（改成你自己的） ============
