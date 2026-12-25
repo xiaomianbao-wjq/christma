@@ -1731,23 +1731,29 @@ void main() {
 
   // 打开礼物：带 url 的条目，优先用服务器上的图覆盖本地（保证“同一链接看到的是同一张”）
   (async () => {
+    // 只同步一次：用 sessionStorage 标记，避免任何情况下的反复刷新/死循环
+    let seen = false;
+    try { seen = sessionStorage.getItem('xmas-synced') === '1'; } catch (_) {}
+    if (seen) return;
     try {
       await globalThis.__xmasGiftReady;
       const g = await getGift();
-      if (!g?.items?.length) return;
-      const db = await dbp();
-      for (const it of g.items) {
-        if (!it.url) continue;
-        try {
-          const blob = await (await fetch(it.url, { cache: 'no-store' })).blob();
-          const tx = db.transaction(PHOTOS, 'readwrite');
-          tx.objectStore(PHOTOS).put({ id: it.id, kind: it.kind || 'photo', caption: it.caption, added: it.added || Date.now(), blob, url: it.url });
-          await txDone(tx);
-        } catch { /* 单张失败不影响其他 */ }
+      if (g?.items?.length) {
+        const db = await dbp();
+        for (const it of g.items) {
+          if (!it.url) continue; // 内嵌礼物（导出的文件）没有 url，纯本地展示，不做任何刷新
+          try {
+            const blob = await (await fetch(it.url, { cache: 'no-store' })).blob();
+            const tx = db.transaction(PHOTOS, 'readwrite');
+            tx.objectStore(PHOTOS).put({ id: it.id, kind: it.kind || 'photo', caption: it.caption, added: it.added || Date.now(), blob, url: it.url });
+            await txDone(tx);
+          } catch { /* 单张失败不影响其他 */ }
+        }
+        db.close();
       }
-      db.close();
+      try { sessionStorage.setItem('xmas-synced', '1'); } catch (_) {}
+      // 不再 location.reload()：需要重绘就派发事件，让树自己重读，避免刷新死循环
       tree()?.dispatchEvent(new Event('xmas-reload-photos'));
-      location.reload(); // 简单可靠：重新渲染树上的照片
     } catch (e) { console.warn('[xmas-patch] 服务器图片同步跳过', e); }
   })();
 
